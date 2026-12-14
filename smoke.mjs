@@ -194,27 +194,27 @@ async function checkTimetables(items) {
 // Highlight works by intersecting serviceIds from a filterCrs board against the
 // unfiltered board. Two ways that silently breaks: filterCrs gets ignored (every
 // row highlights), or the serviceIds don't correspond (nothing ever highlights).
-async function checkFilterCrs() {
-  console.log('\nHighlight (filterCrs subset behaviour)');
+async function checkFilterCrs(crs, to) {
+  console.log(`\nHighlight (filterCrs subset behaviour, ${crs} to ${to})`);
   try {
     const [full, filtered] = await Promise.all([
-      get('/api/trains?crs=WIM&rows=150'),
-      get('/api/trains?crs=WIM&rows=150&filterCrs=RAY'),
+      get(`/api/trains?crs=${crs}&rows=150`),
+      get(`/api/trains?crs=${crs}&rows=150&filterCrs=${to}`),
     ]);
     if (full.status !== 200 || filtered.status !== 200) {
-      return no(`WIM boards → HTTP ${full.status} / ${filtered.status}`);
+      return no(`${crs} boards → HTTP ${full.status} / ${filtered.status}`);
     }
     const a = full.body?.services ?? [];
     const b = filtered.body?.services ?? [];
-    if (!a.length) return wr('WIM board empty; cannot verify filterCrs right now');
-    if (!b.length) return wr('filterCrs=RAY returned 0 services; cannot verify overlap right now');
-    if (b.length > a.length) return no(`filterCrs=RAY returned ${b.length} services, more than the unfiltered ${a.length} — filter ignored?`);
+    if (!a.length) return wr(`${crs} board empty; cannot verify filterCrs right now`);
+    if (!b.length) return wr(`filterCrs=${to} returned 0 services; cannot verify overlap right now`);
+    if (b.length > a.length) return no(`filterCrs=${to} returned ${b.length} services, more than the unfiltered ${a.length} — filter ignored?`);
 
     const ids = new Set(a.map((s) => s.serviceId));
     const hits = b.filter((s) => ids.has(s.serviceId)).length;
     if (!hits) return no(`none of the ${b.length} filterCrs serviceIds appear in the unfiltered board — highlight would never match`);
     if (hits < b.length) return wr(`${hits}/${b.length} filterCrs serviceIds matched (rest likely beyond the unfiltered row cap)`);
-    ok(`filterCrs=RAY narrowed ${a.length} → ${b.length}, all serviceIds matched`);
+    ok(`filterCrs=${to} narrowed ${a.length} → ${b.length}, all serviceIds matched`);
   } catch (e) {
     no(`filterCrs check threw: ${e.message}`);
   }
@@ -257,7 +257,8 @@ await checkBusStops(naptans);
 await checkLines(lines);
 await checkTimetables(timetables);
 await checkTrains(crs);
-await checkFilterCrs();
+await checkFilterCrs('WIM', 'RAY');
+await checkFilterCrs('RAY', 'WIM');
 
 console.log(`\n${'─'.repeat(60)}`);
 console.log(`\x1b[32m${pass.length} passed\x1b[0m  \x1b[33m${warn.length} warnings\x1b[0m  \x1b[31m${fail.length} failed\x1b[0m`);
