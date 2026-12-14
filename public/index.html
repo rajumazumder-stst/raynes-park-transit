@@ -20,7 +20,7 @@
       --font-mono:'Space Mono',monospace; --font-body:'DM Sans',sans-serif;
       --radius:12px; --radius-sm:8px;
       --district:#007D32; --tramlink:#5FB526; --victoria:#0098D4; --circle:#FFD329;
-      --jubilee:#868F98; --bakerloo:#894E24; --northern:#1a1a1a; --wc:#6BCDB2;
+      --jubilee:#868F98; --bakerloo:#894E24; --northern:#1a1a1a; --wc:#6BCDB2; --hc:#F3A9BB; --met:#9B0056;
     }
     *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
     body{background:var(--bg-deep);color:var(--text-primary);font-family:var(--font-body);min-height:100vh;overflow-x:hidden}
@@ -113,6 +113,7 @@
     .pill-SE{background:rgba(0,115,170,0.15);border:1px solid rgba(0,115,170,0.35);color:#0090d4}
     .pill-LO{background:rgba(239,123,16,0.15);border:1px solid rgba(239,123,16,0.35);color:#ef7b10}
     .pill-GX{background:rgba(130,40,110,0.15);border:1px solid rgba(130,40,110,0.35);color:#c060b0}
+    .pill-XR{background:rgba(105,80,161,0.2);border:1px solid rgba(105,80,161,0.5);color:#a78bdc}
     .pill-tube-district{background:var(--district);border:none;min-width:28px;height:20px}
     .pill-tube-tramlink{background:var(--tramlink);border:none;min-width:28px;height:20px}
     .pill-tube-victoria{background:var(--victoria);border:none;min-width:28px;height:20px}
@@ -120,6 +121,8 @@
     .pill-tube-bakerloo{background:var(--bakerloo);border:none;min-width:28px;height:20px}
     .pill-tube-northern{background:var(--northern);border:1px solid #444;min-width:28px;height:20px}
     .pill-tube-wc{background:var(--wc);border:none;min-width:28px;height:20px}
+    .pill-tube-hc{background:var(--hc);border:none;min-width:28px;height:20px}
+    .pill-tube-met{background:var(--met);border:none;min-width:28px;height:20px}
     .pill-tube-circle{background:#FFD329;border:none;min-width:28px;height:20px}
 
     .dest-wrap{min-width:0}
@@ -354,12 +357,6 @@ const LOCATIONS = [
       { key:'PUT_FE', naptan:'490015157T', name:'Putney Bridge Station/Gonville Street', sub:'Putney Bridge – southwestbound',   routes:'14 · 22 · 39 · 74 · 85 · 93 · 265 · 378 · 424 · 430', letter:'FE' },
     ]}
   },
-  { id:'staines', name:'Staines',
-    nr:{ crs:'SNS', groups:[
-      { label:'London Waterloo', plats:['1'] },
-      { label:'Reading',         plats:['2'] },
-    ]}
-  },
   { id:'blackfriars', name:'Blackfriars',
     nr:{ crs:'BFR', groups:[
       { label:'Southbound', plats:['1','3'] },
@@ -370,6 +367,19 @@ const LOCATIONS = [
       { line:'circle',   stopId:'940GZZLUBKF', label:'Circle Line',   pillClass:'pill-tube-circle'   },
     ]
   },
+  { id:'farringdon', name:'Farringdon',
+    nr:{ crs:'ZFD', groups:[
+      { label:'Thameslink Southbound',    plats:['3'] },
+      { label:'Thameslink Northbound',    plats:['4'] },
+      { label:'Elizabeth Line Eastbound', plats:['A'] },
+      { label:'Elizabeth Line Westbound', plats:['B'] },
+    ]},
+    tube:[
+      { line:'circle',           stopId:'940GZZLUFCN', label:'Circle Line',             pillClass:'pill-tube-circle' },
+      { line:'hammersmith-city', stopId:'940GZZLUFCN', label:'Hammersmith & City Line', pillClass:'pill-tube-hc'     },
+      { line:'metropolitan',     stopId:'940GZZLUFCN', label:'Metropolitan Line',       pillClass:'pill-tube-met'    },
+    ]
+  },
   { id:'waterloo-east', name:'Waterloo East',
     nr:{ crs:'WAE', groups:[
       { label:'South Eastern Main Line', plats:['A','C'] },
@@ -378,11 +388,17 @@ const LOCATIONS = [
   },
 ];
 
-const OP_PILL  = { SW:'pill-SW', TL:'pill-TL', SN:'pill-SN', SE:'pill-SE', LO:'pill-LO', GX:'pill-GX' };
+const OP_PILL  = { SW:'pill-SW', TL:'pill-TL', SN:'pill-SN', SE:'pill-SE', LO:'pill-LO', GX:'pill-GX', XR:'pill-XR' };
 // Operators that borrow another operator's pill. Codes already in OP_PILL map to
 // themselves and need no entry here.
-const OP_ALIAS = { CS:'SW', VT:'SW', XR:'SW' };
+const OP_ALIAS = { CS:'SW', VT:'SW' };
 const PLAT_FIRST = { VXH:['8'], CLJ:['11'], WIM:['8'], KNG:['3'] };
+
+// Highlight buttons on NR sections. A location gets every target it isn't itself part of.
+const HIGHLIGHTS = {
+  rpwc: { label:'To Raynes Park / Wimbledon Chase', crs:['RAY','WBO'] },
+  wim:  { label:'To Wimbledon',                     crs:['WIM'] },
+};
 
 // NR service → pill code, or '' when the operator has no pill.
 function opCode(svc){
@@ -393,8 +409,8 @@ function opCode(svc){
 
 const S = {
   currentIdx: 0,
-  highlightActive: {},  // locId → bool
-  highlightIds: {},     // locId → Set<serviceId> of RAY/WBO matching services
+  highlightActive: {},  // locId → active HIGHLIGHTS key, or null (one at a time)
+  highlightIds: {},     // 'locId|key' → Set<serviceId> of services calling at that target
   viewMode: {},      // locId → 'grouped'|'platform'
   nrCache: {},       // locId → raw NR API response
   ttCache: {},       // 'line|stopId' → raw TfL Timetable payload (static for the day), or null
@@ -613,10 +629,8 @@ function buildPanelSkeleton(loc){
   let html='';
 
   if(loc.nr){
-    const highlightCRS=['RAY','WBO'];
-    const highlightBtn=!highlightCRS.includes(loc.nr.crs)
-      ?`<button class="filter-btn" id="highlight-${id}" onclick="toggleHighlight('${id}')"><span class="filter-dot"></span> To Raynes Park / Wimbledon Chase</button>`
-      :'';
+    const highlightBtns=Object.entries(HIGHLIGHTS).filter(([,h])=>!h.crs.includes(loc.nr.crs)).map(([key,h])=>
+      `<button class="filter-btn" id="highlight-${id}-${key}" onclick="toggleHighlight('${id}','${key}')"><span class="filter-dot"></span> ${h.label}</button>`).join('');
     const seg=loc.nr.groups&&loc.nr.groups.length
       ?`<div class="seg-control">
           <button class="seg-btn active" id="seg-grouped-${id}" onclick="setViewMode('${id}','grouped')">Grouped</button>
@@ -624,7 +638,7 @@ function buildPanelSkeleton(loc){
         </div>`
       :'';
     html+=`<div class="section-label">&#x1F686; National Rail</div>`;
-    if(highlightBtn||seg) html+=`<div class="filter-bar">${highlightBtn}${seg}</div>`;
+    if(highlightBtns||seg) html+=`<div class="filter-bar">${highlightBtns}${seg}</div>`;
     html+=`<div id="nr-${id}">${loadingHTML()}</div>`;
   }
 
@@ -775,18 +789,18 @@ function setViewMode(id,mode){
 }
 
 
-async function toggleHighlight(id){
+async function toggleHighlight(id,key){
   const loc=LOCATIONS.find(l=>l.id===id);
   if(!loc||!loc.nr) return;
-  S.highlightActive[id]=!S.highlightActive[id];
-  document.getElementById('highlight-'+id)?.classList.toggle('active',S.highlightActive[id]);
+  S.highlightActive[id]=S.highlightActive[id]===key?null:key;
+  Object.keys(HIGHLIGHTS).forEach(k=>document.getElementById(`highlight-${id}-${k}`)?.classList.toggle('active',S.highlightActive[id]===k));
   const cached=S.nrCache[id];
   if(!cached) return;
   const el=document.getElementById('nr-'+id);
   if(!el) return;
   if(S.highlightActive[id]){
     el.innerHTML=loadingHTML();
-    S.highlightIds[id]=await fetchHighlightIds(loc.nr.crs);
+    await loadHighlightIds(loc);
   }
   el.innerHTML=renderNRData(loc,cached);
 }
@@ -799,7 +813,7 @@ async function fetchAndRenderNR(loc){
   await renderInto('nr-'+id,async()=>{
     const data=await nrGet(loc.nr.crs);
     S.nrCache[id]=data;
-    if(S.highlightActive[id]) S.highlightIds[id]=await fetchHighlightIds(loc.nr.crs);
+    if(S.highlightActive[id]) await loadHighlightIds(loc);
     return renderNRData(loc,data);
   },'Could not load train data');
 }
@@ -822,12 +836,14 @@ function routeDynamic(byPlat,plats,labelOf){
   });
 }
 
-// Union of serviceIds calling at RAY or WBO. A failed board contributes nothing.
-async function fetchHighlightIds(crs){
-  const boards=await Promise.allSettled(['RAY','WBO'].map(to=>nrGet(crs,`&filterCrs=${to}`)));
+// Stores the union of serviceIds calling at the active target's stations. A failed board
+// contributes nothing. Keyed by target so a slow response can't land under the other button.
+async function loadHighlightIds(loc){
+  const key=S.highlightActive[loc.id];
+  const boards=await Promise.allSettled(HIGHLIGHTS[key].crs.map(to=>nrGet(loc.nr.crs,`&filterCrs=${to}`)));
   const ids=new Set();
   boards.forEach(b=>{ if(b.status==='fulfilled') (b.value.services||[]).forEach(s=>ids.add(s.serviceId)); });
-  return ids;
+  S.highlightIds[loc.id+'|'+key]=ids;
 }
 
 function renderNRData(loc,nrData){
@@ -836,6 +852,7 @@ function renderNRData(loc,nrData){
   const byPlat={};
   let affectedCount=0;
   const nrMessages=nrData.messages||[];
+  const highlightIds=S.highlightIds[id+'|'+S.highlightActive[id]]||new Set();
 
   (nrData.services||[]).forEach(svc=>{
     const plat=svc.platform||'TBA';
@@ -849,10 +866,9 @@ function renderNRData(loc,nrData){
     if(mins===null||mins<-2||mins>30) return;
     const op=opCode(svc);
     if(!byPlat[plat]) byPlat[plat]=[];
-    const _hi=S.highlightActive[id]?(S.highlightIds[id]||new Set()).has(svc.serviceId):false;
     byPlat[plat].push({ route:op, op, dest:svc.destination||'\u2014', mins, time:displayTime,
       note:isDelayed?`\u26a0 was ${std}`:null, plat,
-      isHighlight:_hi });
+      isHighlight:highlightIds.has(svc.serviceId) });
   });
 
   let alertHtml='';

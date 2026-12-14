@@ -77,7 +77,9 @@ vercel.json                Routing config (do not modify)
 
 A single dropdown selector with `‹` `›` prev/next arrow buttons and a `↻` refresh button. 16 locations in order:
 
-> Raynes Park, Wimbledon Chase, London Waterloo, Vauxhall, New Malden, Wimbledon, South Wimbledon, Colliers Wood, Tooting Broadway, Norbiton, Clapham Junction, Kingston, Putney, Staines, Blackfriars, Waterloo East
+> Raynes Park, Wimbledon Chase, London Waterloo, Vauxhall, New Malden, Wimbledon, South Wimbledon, Colliers Wood, Tooting Broadway, Norbiton, Clapham Junction, Kingston, Putney, Blackfriars, Farringdon, Waterloo East
+
+Staines was removed in December 2026; its config is in git history (`git log -S"id:'staines'" -- public/index.html`).
 
 ### Skeleton-first rendering
 
@@ -96,7 +98,7 @@ National Rail → Tube → Tram → Buses (only sections present in the location
 
 ### Filter bar (NR sections)
 
-- **"To Raynes Park / Wimbledon Chase" highlight button** — shown on all NR locations except Raynes Park (RAY) and Wimbledon Chase (WBO). When toggled on, fetches highlight IDs via `filterCrs` and re-renders with a green ★ badge on matching rows. All services remain visible (no filtering).
+- **Highlight buttons** — "To Raynes Park / Wimbledon Chase" (all NR locations except RAY and WBO) and "To Wimbledon" (all NR locations except WIM). Only one can be active at a time, because both use the same badge. When toggled on, fetches highlight IDs via `filterCrs` and re-renders with a green ★ badge on matching rows. All services remain visible (no filtering).
 - **Grouped / By Platform segmented control** — shown on all NR locations with `nr.groups` defined.
 
 Both rendered inside `.filter-bar` above `#nr-{id}`.
@@ -173,8 +175,8 @@ Each bus stop object:
 | 11 | Clapham Junction | CLJ (dynamic) | — | — | flat (2 stops, `filterDest`) |
 | 12 | Kingston | KNG | — | — | 2 subgroups |
 | 13 | Putney | PUT | District | — | flat |
-| 14 | Staines | SNS | — | — | — |
-| 15 | Blackfriars | BFR | District + Circle | — | — |
+| 14 | Blackfriars | BFR | District + Circle | — | — |
+| 15 | Farringdon | ZFD | Circle + H&C + Metropolitan | — | — |
 | 16 | Waterloo East | WAE | — | — | — |
 
 ### NR groups
@@ -199,13 +201,13 @@ const PLAT_FIRST = { VXH:['8'], CLJ:['11'], WIM:['8'], KNG:['3'] };
 
 ### Highlight logic
 
-The "To Raynes Park / Wimbledon Chase" button (shown on all NR locations except RAY and WBO) toggles highlight mode. When active:
+Targets are defined in `HIGHLIGHTS`; a location gets a button for every target whose `crs` list does not include its own CRS. Highlighting is National Rail only: South Wimbledon, Colliers Wood and Tooting Broadway have no buttons, and Putney's District line rows are never highlighted. Where no direct service exists (e.g. Waterloo East) the buttons are shown but match nothing. When a button is active:
 
-1. Two parallel `GetDepartureBoard` requests are fired via `/api/trains` with `filterCrs=RAY` and `filterCrs=WBO`, returning only services that call at those stops.
-2. The union of their `serviceId` values is stored as a `Set` in `S.highlightIds[id]`.
-3. `renderNRData` sets `row.isHighlight = S.highlightIds[id].has(svc.serviceId)`.
+1. One `GetDepartureBoard` request per target CRS is fired in parallel via `/api/trains` with `filterCrs`, returning only services that call there.
+2. The union of their `serviceId` values is stored as a `Set` in `S.highlightIds['locId|key']`. Keying by target stops a slow response landing under the other button.
+3. `renderNRData` sets `row.isHighlight` from the active target's set.
 4. `depRow` reads `r.isHighlight` to apply the green ★ badge and highlighted row style.
-5. On auto-refresh, if `S.highlightActive[id]` is true, highlight IDs are re-fetched before rendering.
+5. On auto-refresh, if `S.highlightActive[id]` is set, highlight IDs are re-fetched before rendering.
 
 All services remain visible regardless of highlight state — no rows are filtered out.
 
@@ -215,8 +217,12 @@ All services remain visible regardless of highlight state — no rows are filter
 
 ```js
 const PLAT_FIRST = { VXH:['8'], CLJ:['11'], WIM:['8'], KNG:['3'] };
-const OP_PILL    = { SW:'pill-SW', TL:'pill-TL', SN:'pill-SN', SE:'pill-SE', LO:'pill-LO', GX:'pill-GX' };
-const OP_ALIAS   = { CS:'SW', VT:'SW', XR:'SW' };   // operators borrowing another's pill
+const OP_PILL    = { SW:'pill-SW', TL:'pill-TL', SN:'pill-SN', SE:'pill-SE', LO:'pill-LO', GX:'pill-GX', XR:'pill-XR' };
+const OP_ALIAS   = { CS:'SW', VT:'SW' };   // operators borrowing another's pill
+const HIGHLIGHTS = {
+  rpwc: { label:'To Raynes Park / Wimbledon Chase', crs:['RAY','WBO'] },
+  wim:  { label:'To Wimbledon',                     crs:['WIM'] },
+};
 ```
 
 `opCode(svc)` resolves a service to its pill code: uppercase the operator field, follow
@@ -233,6 +239,7 @@ Codes already in `OP_PILL` map to themselves and need no `OP_ALIAS` entry.
 | SE | Southeastern | Blue |
 | LO | London Overground | Orange |
 | GX | Gatwick Express | Purple |
+| XR | Elizabeth line | Violet |
 
 Fallback: blank pill if code not in `OP_PILL`.
 
@@ -250,6 +257,8 @@ Solid colour blocks, no text:
 | Northern | `--northern` #1a1a1a |
 | Waterloo & City | `--wc` #6BCDB2 |
 | Circle | #FFD329 |
+| Hammersmith & City | `--hc` #F3A9BB |
+| Metropolitan | `--met` #9B0056 |
 
 ---
 
@@ -258,8 +267,8 @@ Solid colour blocks, no text:
 ```js
 const S = {
   currentIdx:     0,     // index into LOCATIONS
-  highlightActive: {},   // locId → bool (highlight button toggled on)
-  highlightIds:   {},    // locId → Set<serviceId> of services calling at RAY or WBO
+  highlightActive: {},   // locId → active HIGHLIGHTS key, or null (one at a time)
+  highlightIds:   {},    // 'locId|key' → Set<serviceId> of services calling at that target
   viewMode:       {},    // locId → 'grouped' | 'platform'
   nrCache:        {},    // locId → raw NR API response
   ttCache:        {},    // 'line|stopId' → raw TfL Timetable payload, or null on failure
@@ -307,7 +316,7 @@ rather than the lie "No upcoming arrivals".
 | `refreshCurrent()` | Spins ↻ button, awaits `fetchAll` for current location |
 | `fetchAll(id)` | Fires NR + tube + tram + all bus stops in parallel via `Promise.allSettled` |
 | `fetchAndRenderNR(loc)` | Fetches `/api/trains`, writes to `#nr-{id}` only |
-| `fetchHighlightIds(crs)` | Fetches `filterCrs=RAY` and `filterCrs=WBO` boards in parallel; returns `Set<serviceId>` |
+| `loadHighlightIds(loc)` | Fetches a `filterCrs` board per CRS of the active target in parallel; stores the union of `serviceId`s in `S.highlightIds` |
 | `renderNRData(loc, nrData)` | Full NR render: dynamic routing, grouped/platform view, alert banner |
 | `fetchLineArrivals(items)` | Shared TfL fetch: maps array of `{line,stopId}` configs to arrival arrays |
 | `fetchAndRenderTube(loc)` | Fetches TfL tube arrivals via `fetchLineArrivals`, writes to `#tube-{id}` only |
@@ -324,7 +333,7 @@ rather than the lie "No upcoming arrivals".
 | `tflRow(a, pillClass)` | Shared TfL arrival → row mapper for tube/tram; returns `null` if outside the 15-min window (callers override `plat` as needed) |
 | `depRow(r, type)` | Single departure row HTML |
 | `renderRows(rows, type)` | Maps rows to `depRow` HTML |
-| `toggleHighlight(id)` | Toggles highlight button, fetches highlight IDs via `filterCrs`, re-renders NR section |
+| `toggleHighlight(id, key)` | Activates one highlight target (or clears it), fetches highlight IDs via `filterCrs`, re-renders NR section |
 | `setViewMode(id, mode)` | Switches grouped/platform, re-renders NR from cache |
 | `toggleSubgroup(header)` | Collapses/expands bus subgroup |
 | `classifyVXH(row)` | Vauxhall dynamic group classifier |
@@ -345,6 +354,7 @@ rather than the lie "No upcoming arrivals".
 
   **Why they are not joined.** A hybrid (live times + destination from the nearest timetable slot) was prototyped and rejected. TfL's `timeToStation` values are front-loaded: sampled three times, 6 trains are predicted inside the 15-minute window against only 3 booked departures, converging only over ~45 min. Departures from Wimbledon strictly alternate Tower Hill / Edgware Road, so a slot assignment drifting by one flips *every* destination at once — plausible-looking and wrong. Do not re-attempt this without new evidence that arrival predictions are reliable.
 - **Blackfriars tube** — District + Circle merged into shared Eastbound/Westbound cards by `platformName` (`mergeLines` path)
+- **Farringdon** — tube uses the same `mergeLines` path (Circle + H&C + Metropolitan). The Elizabeth line comes from the NR board (operator `XR`, platforms A/B), not TfL, so it appears once, in the National Rail section
 - **London Waterloo tube** — 4 lines rendered independently by `platformName` (not merged, because `crs === 'WAT'` skips `mergeLines`)
 - **Vauxhall NR** — platforms not in `['6','8']` routed dynamically by destination: contains "London Waterloo" → London Waterloo group, others → Waterloo-Reading line group
 - **Clapham Junction platform 17** — SN services → Brighton Main Line, LO services → London Overground (via `dynamicPlatforms`)
@@ -406,7 +416,7 @@ On init, `index.html` fetches its own `Last-Modified` header via a `HEAD` reques
 
 1. **Stale NaPTAN hypothesis** — see *Stale NaPTANs* above. One instance (`490010295E`) is not a pattern. Gather further examples and confirm the mechanism before the rule is relied upon, or before building any automated detection on top of it.
 
-2. **"Check Front of Train" at Putney** — some arrivals carry no `destinationName`, so `tflRow`'s `destinationName || towards` fallback renders TfL's literal placeholder as the destination, and again as the note. Wimbledon no longer shows this (its Arriving card overrides `dest` with `currentLocation`), but **Putney does**: `Line/district/Arrivals/940GZZLUEPY` had 2 of 4 arrivals in this state when last checked. Blackfriars is unaffected — its instances are Hammersmith & City trains, and the app fetches only `district` and `circle` there.
+2. **"Check Front of Train" at Putney** — some arrivals carry no `destinationName`, so `tflRow`'s `destinationName || towards` fallback renders TfL's literal placeholder as the destination, and again as the note. Wimbledon no longer shows this (its Arriving card overrides `dest` with `currentLocation`), but **Putney does**: `Line/district/Arrivals/940GZZLUEPY` had 2 of 4 arrivals in this state when last checked. Blackfriars is unaffected — its instances are Hammersmith & City trains, and the app fetches only `district` and `circle` there. **Farringdon** is affected on its H&C and Metropolitan rows.
 
 3. **Operator codes at Clapham Junction** — `operatorCode` field not always populated by NR API; can cause incorrect pill or routing for platform 17
 
